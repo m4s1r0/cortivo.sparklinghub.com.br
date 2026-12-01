@@ -1,0 +1,408 @@
+openapi: 3.1.0
+info:
+  title: Cortivo API — extensão C03 (agenda e reservas)
+  version: 0.3.0
+  description: >
+    Contrato aditivo da API própria do Cortivo. Sessão, envelope de erro, X-Correlation-Id,
+    Idempotency-Key, proteção de origem, limite de corpo, isolamento e versionamento seguem C01.
+    Admin e Recepção operam reservas; Barbeiro consulta somente agenda própria. Não altera
+    contratos /internal/v1 do SparkCore e não inclui fila, confirmação de encaixe ou atendimento.
+servers:
+  - url: /api
+security:
+  - sessaoCortivo: []
+tags:
+  - name: Agenda
+  - name: Agendamentos
+paths:
+  /agenda:
+    get:
+      operationId: consultarAgenda
+      tags: [Agenda]
+      summary: Consultar agenda por data e profissional
+      parameters:
+        - name: data
+          in: query
+          required: true
+          schema: { type: string, format: date }
+          description: Data civil no fuso da unidade.
+        - name: profissionalId
+          in: query
+          schema: { type: string, format: uuid }
+          description: Barbeiro só pode consultar o próprio profissional.
+        - name: estado
+          in: query
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/EstadoAgendamento" }
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: Reservas e disponibilidade da data solicitada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgendaDia" }
+        "400": { $ref: "#/components/responses/Validacao" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+  /agenda/disponibilidade:
+    get:
+      operationId: consultarDisponibilidade
+      tags: [Agenda]
+      summary: Consultar janelas capazes de comportar serviços sem reservar
+      description: >
+        Leitura informativa; a capacidade é revalidada em toda mutação. Pode apoiar a consulta de
+        encaixe do AC-COR-005, mas não cria fila, encaixe ou reserva.
+      parameters:
+        - name: data
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: profissionalId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: clienteId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: servicoId
+          in: query
+          required: true
+          schema:
+            type: array
+            minItems: 1
+            items: { type: string, format: uuid }
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: Janelas locais compatíveis na data
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Disponibilidade" }
+        "400": { $ref: "#/components/responses/Validacao" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "404": { $ref: "#/components/responses/NaoEncontrado" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+  /agendamentos:
+    post:
+      operationId: criarAgendamento
+      tags: [Agendamentos]
+      summary: Criar reserva para cliente identificado
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgendamentoEntrada" }
+      responses:
+        "201":
+          description: Reserva criada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agendamento" }
+        "400": { $ref: "#/components/responses/Validacao" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "404": { $ref: "#/components/responses/NaoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflito" }
+        "422": { $ref: "#/components/responses/Validacao" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+  /agendamentos/{agendamentoId}:
+    parameters:
+      - name: agendamentoId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: obterAgendamento
+      tags: [Agendamentos]
+      summary: Consultar uma reserva
+      responses:
+        "200":
+          description: Reserva da instância autenticada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agendamento" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "404": { $ref: "#/components/responses/NaoEncontrado" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+  /agendamentos/{agendamentoId}/remarcar:
+    parameters:
+      - name: agendamentoId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: remarcarAgendamento
+      tags: [Agendamentos]
+      summary: Remarcar e revalidar a alocação completa
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemarcacaoEntrada" }
+      responses:
+        "200":
+          description: Reserva remarcada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agendamento" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "404": { $ref: "#/components/responses/NaoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflito" }
+        "422": { $ref: "#/components/responses/Validacao" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+  /agendamentos/{agendamentoId}/cancelar:
+    parameters:
+      - name: agendamentoId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: cancelarAgendamento
+      tags: [Agendamentos]
+      summary: Cancelar reserva e liberar capacidade
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AcaoComMotivo" }
+      responses:
+        "200":
+          description: Reserva cancelada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agendamento" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "404": { $ref: "#/components/responses/NaoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflito" }
+        "422": { $ref: "#/components/responses/Validacao" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+  /agendamentos/{agendamentoId}/chegada:
+    parameters:
+      - name: agendamentoId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: registrarChegada
+      tags: [Agendamentos]
+      summary: Registrar chegada usando o instante do servidor
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          description: Chegada registrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agendamento" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "404": { $ref: "#/components/responses/NaoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflito" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+  /agendamentos/{agendamentoId}/falta:
+    parameters:
+      - name: agendamentoId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: registrarFalta
+      tags: [Agendamentos]
+      summary: Registrar falta após tolerância, sem chegada ou atendimento
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          description: Falta registrada e capacidade residual liberada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agendamento" }
+        "401": { $ref: "#/components/responses/NaoAutenticado" }
+        "403": { $ref: "#/components/responses/SemPermissao" }
+        "404": { $ref: "#/components/responses/NaoEncontrado" }
+        "409": { $ref: "#/components/responses/Conflito" }
+        "503": { $ref: "#/components/responses/Indisponivel" }
+
+components:
+  securitySchemes:
+    sessaoCortivo:
+      type: apiKey
+      in: cookie
+      name: __Host-cortivo_session
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema: { type: string, format: uuid }
+  schemas:
+    EstadoAgendamento:
+      type: string
+      enum: [reservado, chegou, em_atendimento, concluido, interrompido, cancelado, falta]
+    ItemAgendamento:
+      type: object
+      additionalProperties: false
+      required: [servicoId, nome, duracaoMin, precoCents]
+      properties:
+        servicoId: { type: string, format: uuid }
+        nome: { type: string }
+        duracaoMin: { type: integer, minimum: 1 }
+        precoCents: { type: integer, minimum: 0 }
+    Agendamento:
+      type: object
+      additionalProperties: false
+      required: [id, clienteId, clienteNome, profissionalId, profissionalNome, inicioEm, fimEm, estado, itens, version]
+      properties:
+        id: { type: string, format: uuid }
+        clienteId: { type: string, format: uuid }
+        clienteNome: { type: string }
+        profissionalId: { type: string, format: uuid }
+        profissionalNome: { type: string }
+        inicioEm: { type: string, format: date-time }
+        fimEm: { type: string, format: date-time }
+        estado: { $ref: "#/components/schemas/EstadoAgendamento" }
+        chegadaEm: { type: [string, "null"], format: date-time }
+        itens:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ItemAgendamento" }
+        version: { type: integer, minimum: 1 }
+    AgendamentoEntrada:
+      type: object
+      additionalProperties: false
+      required: [clienteId, profissionalId, inicioLocal, servicoIds]
+      properties:
+        clienteId: { type: string, format: uuid }
+        profissionalId: { type: string, format: uuid }
+        inicioLocal:
+          type: string
+          format: date-time
+          description: Data/hora local ISO-8601 com offset inequívoco da unidade.
+        servicoIds:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+    RemarcacaoEntrada:
+      type: object
+      additionalProperties: false
+      required: [version, profissionalId, inicioLocal]
+      properties:
+        version: { type: integer, minimum: 1 }
+        profissionalId: { type: string, format: uuid }
+        inicioLocal: { type: string, format: date-time }
+        servicoIds:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+          description: Omitir para preservar itens/snapshots; se enviado, apresentar alterações antes de confirmar.
+    AcaoComMotivo:
+      type: object
+      additionalProperties: false
+      required: [version, motivo]
+      properties:
+        version: { type: integer, minimum: 1 }
+        motivo: { type: string, minLength: 1, maxLength: 280 }
+    AgendaDia:
+      type: object
+      additionalProperties: false
+      required: [data, fuso, passoMin, profissionais]
+      properties:
+        data: { type: string, format: date }
+        fuso: { type: string }
+        passoMin: { type: integer, enum: [5, 10, 15, 20, 30] }
+        profissionais:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [profissionalId, nome, reservas]
+            properties:
+              profissionalId: { type: string, format: uuid }
+              nome: { type: string }
+              reservas:
+                type: array
+                items: { $ref: "#/components/schemas/Agendamento" }
+    Disponibilidade:
+      type: object
+      additionalProperties: false
+      required: [data, fuso, duracaoTotalMin, janelas]
+      properties:
+        data: { type: string, format: date }
+        fuso: { type: string }
+        duracaoTotalMin: { type: integer, minimum: 1 }
+        janelas:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [inicioEm, fimEm, compativel]
+            properties:
+              inicioEm: { type: string, format: date-time }
+              fimEm: { type: string, format: date-time }
+              compativel: { type: boolean }
+    Erro:
+      type: object
+      additionalProperties: false
+      required: [erro]
+      properties:
+        erro:
+          type: object
+          additionalProperties: false
+          required: [codigo, mensagem, correlationId]
+          properties:
+            codigo: { type: string }
+            mensagem: { type: string }
+            campo: { type: [string, "null"] }
+            correlationId: { type: string, format: uuid }
+            repetivel: { type: boolean }
+  responses:
+    NaoAutenticado:
+      description: Sessão inválida
+      content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } }
+    SemPermissao:
+      description: Operação não permitida para o papel/perfil ou objeto
+      content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } }
+    NaoEncontrado:
+      description: Reserva inexistente ou fora da instância atual
+      content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } }
+    Conflito:
+      description: Conflito de capacidade, estado, versão ou chave idempotente
+      content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } }
+    Validacao:
+      description: Entrada inválida
+      content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } }
+    Indisponivel:
+      description: Dependência local indisponível
+      content: { application/json: { schema: { $ref: "#/components/schemas/Erro" } } }
